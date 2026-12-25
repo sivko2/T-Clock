@@ -23,8 +23,14 @@ static const int MIN_WIDTH = 32;
 // Minimum terminal height needed to draw the user interface
 static const int MIN_HEIGHT = 8;
 
-// Number of rows used by the captured times (label and value)
-static const int TIMES_BLOCK_HEIGHT = 2;
+// Number of rows used by one row of captured times (label, value and spacing)
+static const int TIME_ROW_HEIGHT = 3;
+
+// Extra columns added to the widest label or value to separate time columns
+static const int TIME_CELL_PADDING = 4;
+
+// Sample value used to measure the width of a captured time
+static const char* const TIME_SAMPLE_PTR = "00:00:00";
 
 // Text of the dialog button
 static const char* const CLOSE_BUTTON_TEXT_PTR = "[ CLOSE ]";
@@ -45,7 +51,8 @@ static const Shortcut SHORTCUTS[] =
     { "F9", "Help" },
     { "F10", "Exit" },
     { "SPACE", "Capture" },
-    { "BACKSPACE", "Delete" }
+    { "BACKSPACE", "Delete" },
+    { "DEL", "Reset" }
 };
 
 // Number of entries in SHORTCUTS
@@ -160,9 +167,8 @@ static std::string format_time(const std::tm& local_time, const char* format_ptr
  * Parameters:
  * - time_labels: Labels shown above the captured times.
  */
-ClockApp::ClockApp(const std::array<std::string, TCLOCK_CAPTURE_SLOTS>& time_labels)
+ClockApp::ClockApp(const std::vector<std::string>& time_labels)
     : labels(time_labels),
-      captured_count(0),
       dialog(DialogMode::NONE),
       running(true),
       needs_redraw(true),
@@ -295,6 +301,14 @@ void ClockApp::handle_event(const InputEvent& event)
 
             break;
 
+        case KeyCode::DELETE:
+            if (dialog == DialogMode::NONE)
+            {
+                reset_times();
+            }
+
+            break;
+
         case KeyCode::ENTER:
         case KeyCode::ESCAPE:
             dialog = DialogMode::NONE;
@@ -316,41 +330,57 @@ void ClockApp::handle_event(const InputEvent& event)
 }
 
 /*
- * Stores the current time into the next free slot. When all slots are set,
- * all captured times are cleared instead.
+ * Appends the current time to the captured times. The number of captured
+ * times is not limited.
  */
 void ClockApp::capture_time()
 {
-    if (captured_count >= TCLOCK_CAPTURE_SLOTS)
-    {
-        for (std::string& value : captured_times)
-        {
-            value.clear();
-        }
-
-        captured_count = 0;
-
-        return;
-    }
-
     int milliseconds = 0;
     const std::tm local_time = get_local_time(milliseconds);
-    captured_times[static_cast<std::size_t>(captured_count)] = format_time(local_time, "%H:%M:%S");
-    captured_count++;
+    captured_times.push_back(format_time(local_time, "%H:%M:%S"));
 }
 
 /*
- * Removes the most recently captured time and moves back to the previous slot.
+ * Removes the most recently captured time.
  */
 void ClockApp::delete_time()
 {
-    if (captured_count <= 0)
+    if (captured_times.empty())
     {
         return;
     }
 
-    captured_count--;
-    captured_times[static_cast<std::size_t>(captured_count)].clear();
+    captured_times.pop_back();
+}
+
+/*
+ * Removes all captured times.
+ */
+void ClockApp::reset_times()
+{
+    captured_times.clear();
+}
+
+/*
+ * Returns the label of a captured time. Slots without a label from the
+ * command line, or with an empty one, are named "Time n".
+ *
+ * Parameters:
+ * - slot: Zero based index of the captured time.
+ *
+ * Returns:
+ * - Label text.
+ */
+std::string ClockApp::get_label(int slot) const
+{
+    const std::size_t index = static_cast<std::size_t>(slot);
+
+    if (index < labels.size() && !labels[index].empty())
+    {
+        return labels[index];
+    }
+
+    return "Time " + std::to_string(slot + 1);
 }
 
 /*
@@ -401,14 +431,21 @@ void ClockApp::draw()
         lines.push_back("  F8          Show About dialog");
         lines.push_back("  F9          Show this Help dialog");
         lines.push_back("  F10         Exit immediately");
-        lines.push_back("  SPACE       Capture time 1, 2, 3, then clear all");
-        lines.push_back("  BACKSPACE   Delete last captured time");
+        lines.push_back("  SPACE       Capture the current time (no limit)");
+        lines.push_back("  BACKSPACE   Delete the last captured time");
+        lines.push_back("  DEL         Reset all captured times");
         lines.push_back("  ENTER/ESC   Close dialog");
         lines.push_back("");
         lines.push_back("Arguments:");
-        lines.push_back("  --t1 <text> Label for Time 1");
-        lines.push_back("  --t2 <text> Label for Time 2");
-        lines.push_back("  --t3 <text> Label for Time 3");
+        lines.push_back("  --labels <LABEL1>,<LABEL2>,...,<LABELn>");
+        lines.push_back("              Labels for the captured times; times");
+        lines.push_back("              beyond the last label are named");
+        lines.push_back("              Time n+1, Time n+2, ...");
+        lines.push_back("");
+        lines.push_back("Captured times:");
+        lines.push_back("  Labels from --labels are shown from the start.");
+        lines.push_back("  A Time n label appears only after SPACE");
+        lines.push_back("  captures time n.");
         draw_dialog("Help", lines, false);
     }
 
@@ -484,8 +521,10 @@ void ClockApp::draw_shortcuts(int width, int height)
 }
 
 /*
- * Draws the large clock and the three captured times below it. The clock is
- * scaled to the largest size that fits the window.
+ * Draws the large clock and the captured times below it. Captured times are
+ * laid out in a grid; when not all rows fit, the newest rows are shown and the
+ * number of hidden earlier times is displayed above them. The clock is scaled
+ * to the largest size that fits the remaining space.
  *
  * Parameters:
  * - width: Screen width in columns.
@@ -498,7 +537,24 @@ void ClockApp::draw_clock_area(int width, int height, const std::tm& local_time)
     const int inner_width = width - 2;
     const int inner_height = height - 2;
     const int available_width = inner_width - 4;
-    const int available_height = inner_height - TIMES_BLOCK_HEIGHT - 2;
+
+    // Show all labelled slots and all captured times; unlabelled slots appear only once captured
+    const int slot_count = static_cast<int>(std::max(labels.size(), captured_times.size()));
+    int cell_width = Screen::text_width(TIME_SAMPLE_PTR);
+
+    for (int slot = 0; slot < slot_count; slot++)
+    {
+        cell_width = std::max(cell_width, Screen::text_width(get_label(slot)));
+    }
+
+    cell_width = std::min(cell_width + TIME_CELL_PADDING, inner_width);
+    const int columns = std::max(1, std::min(slot_count, inner_width / cell_width));
+    const int total_rows = (slot_count + columns - 1) / columns;
+    const int clock_reserve = inner_height >= BIG_FONT_ROWS + 1 + TIME_ROW_HEIGHT ? BIG_FONT_ROWS + 1 : 1;
+    const int visible_rows = std::max(1, std::min(total_rows, (inner_height - clock_reserve) / TIME_ROW_HEIGHT));
+    const int first_row = std::max(0, total_rows - visible_rows);
+    const int times_height = visible_rows * TIME_ROW_HEIGHT - 1;
+    const int available_height = inner_height - times_height - 2;
 
     int pixel_width = 0;
     int pixel_height = 0;
@@ -522,9 +578,9 @@ void ClockApp::draw_clock_area(int width, int height, const std::tm& local_time)
     const bool big_clock = pixel_height > 0;
     const int clock_height = big_clock ? big_font_height(pixel_height) : 1;
     const int clock_width = big_clock ? big_font_width(clock_text, pixel_width) : Screen::text_width(clock_text);
-    const int free_rows = inner_height - clock_height - TIMES_BLOCK_HEIGHT;
+    const int free_rows = inner_height - clock_height - times_height;
     const int gap = std::max(1, std::min(big_clock ? pixel_height + 1 : 1, free_rows));
-    const int group_height = clock_height + gap + TIMES_BLOCK_HEIGHT;
+    const int group_height = clock_height + gap + times_height;
     const int top = 1 + std::max(0, (inner_height - group_height) / 2);
     const int clock_x = 1 + (inner_width - clock_width) / 2;
 
@@ -538,16 +594,35 @@ void ClockApp::draw_clock_area(int width, int height, const std::tm& local_time)
     }
 
     const int label_y = top + clock_height + gap;
-    const int value_y = label_y + 1;
-    const int column_width = inner_width / TCLOCK_CAPTURE_SLOTS;
 
-    for (int slot = 0; slot < TCLOCK_CAPTURE_SLOTS; slot++)
+    if (first_row > 0)
     {
-        const int column_x = 1 + slot * column_width;
-        const int span = slot == TCLOCK_CAPTURE_SLOTS - 1 ? inner_width - slot * column_width : column_width;
-        const std::size_t index = static_cast<std::size_t>(slot);
-        screen.put_text_centered(column_x + 1, label_y, span - 2, labels[index], Style::LABEL);
-        screen.put_text_centered(column_x + 1, value_y, span - 2, captured_times[index], Style::TIME);
+        const std::string hidden = "... " + std::to_string(first_row * columns) + " earlier";
+        screen.put_text_centered(1, label_y - 1, inner_width, hidden, Style::LABEL);
+    }
+
+    const int column_width = inner_width / columns;
+
+    for (int row = 0; row < visible_rows; row++)
+    {
+        const int y = label_y + row * TIME_ROW_HEIGHT;
+
+        for (int column = 0; column < columns; column++)
+        {
+            const int slot = (first_row + row) * columns + column;
+
+            if (slot >= slot_count)
+            {
+                break;
+            }
+
+            const int column_x = 1 + column * column_width;
+            const int span = column == columns - 1 ? inner_width - column * column_width : column_width;
+            const std::size_t index = static_cast<std::size_t>(slot);
+            const std::string value = index < captured_times.size() ? captured_times[index] : std::string();
+            screen.put_text_centered(column_x + 1, y, span - 2, get_label(slot), Style::LABEL);
+            screen.put_text_centered(column_x + 1, y + 1, span - 2, value, Style::TIME);
+        }
     }
 }
 

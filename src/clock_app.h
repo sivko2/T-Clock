@@ -2,7 +2,6 @@
 #ifndef TCLOCK_CLOCK_APP_H
 #define TCLOCK_CLOCK_APP_H
 
-#include <array>
 #include <ctime>
 #include <string>
 #include <vector>
@@ -10,15 +9,12 @@
 #include "screen.h"
 #include "terminal.h"
 
-// Number of capturable times shown below the main clock
-#define TCLOCK_CAPTURE_SLOTS 3
-
 // Full screen terminal clock application
 class ClockApp
 {
 public:
     // Creates the application with labels for the captured times
-    explicit ClockApp(const std::array<std::string, TCLOCK_CAPTURE_SLOTS>& time_labels);
+    explicit ClockApp(const std::vector<std::string>& time_labels);
 
     // Runs the main loop until the user exits
     int run();
@@ -38,11 +34,17 @@ private:
     // Handles one input event
     void handle_event(const InputEvent& event);
 
-    // Stores the current time into the next free slot
+    // Appends the current time to the captured times
     void capture_time();
 
     // Removes the most recently captured time
     void delete_time();
+
+    // Removes all captured times
+    void reset_times();
+
+    // Returns the label of a captured time
+    std::string get_label(int slot) const;
 
     // Redraws the whole screen
     void draw();
@@ -68,14 +70,11 @@ private:
     // Frame characters (UTF-8 or ASCII)
     BoxChars box;
 
-    // Labels shown above the captured times
-    std::array<std::string, TCLOCK_CAPTURE_SLOTS> labels;
+    // Labels from the command line shown above the captured times (empty entries use the default)
+    std::vector<std::string> labels;
 
-    // Captured time values (empty when not set)
-    std::array<std::string, TCLOCK_CAPTURE_SLOTS> captured_times;
-
-    // Number of captured times currently set
-    int captured_count;
+    // Captured time values in capture order
+    std::vector<std::string> captured_times;
 
     // Currently open dialog
     DialogMode dialog;

@@ -332,7 +332,11 @@ std::size_t Terminal::parse_event(std::size_t position, InputEvent& event) const
     {
         const int code = std::atoi(parameters.c_str());
 
-        if (code == 19)
+        if (code == 3)
+        {
+            event.key = KeyCode::DELETE;
+        }
+        else if (code == 19)
         {
             event.key = KeyCode::F8;
         }

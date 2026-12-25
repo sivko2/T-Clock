@@ -22,6 +22,8 @@ enum class KeyCode
     SPACE,
     // Backspace key
     BACKSPACE,
+    // Delete key
+    DELETE,
     // Enter / Return key
     ENTER,
     // Escape key

@@ -80,10 +80,10 @@ static const char* style_sequence(Style style)
             return "\x1b[0;37m";
 
         case Style::CLOCK_PIXEL:
-            return "\x1b[0;42;102m";
+            return "\x1b[0;46m";
 
         case Style::CLOCK_TEXT:
-            return "\x1b[0;1;92m";
+            return "\x1b[0;36m";
 
         case Style::LABEL:
             return "\x1b[0;1;93m";
