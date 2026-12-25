@@ -4,6 +4,8 @@ T-Clock is a full screen terminal clock written in C++. It shows the current tim
 
 It runs on Linux, with a focus on Debian.
 
+![T-Clock screenshot](screen.png)
+
 ## Features
 
 - Large digital clock in 24-hour format (`HH:mm:ss`), drawn in the same cyan-blue as the shortcut keys
